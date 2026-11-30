@@ -1,153 +1,297 @@
 # Requirements
 
-Status: Draft
+Status: Approved
 Owner: System Architect
-Last updated: 2026-11-29
+Last updated: 2026-11-30
 
-## 1. Purpose and Scope
+## Purpose
 
-This document records the requirements for the Employee Roster, Attendance & Leave Management System.
+This document registers the requirements for the Employee Roster, Attendance & Leave Management System. It is derived from `project_plan.md` (the planning input) and was **Approved** by the user on 2026-11-30. Detailed business rules will live in `docs/business-rules.md`; the technology stack and module design will live in `docs/system-architecture.md`.
 
-This draft covers the **Leave Management module only**, derived from `project_plan.md` §1.4, §3.3, the leave-related items of §3.5, the leave reports of §1.7, and the leave-related items of §1.8 (roles, approval workflows, audit logs). Leave policies are deliberately **not** defined in this draft; they are listed as blocking open questions in Section 10.
+## Project Scope
 
-### In scope (this draft)
+| Item                | Value                                                                                                     |
+| ------------------- | --------------------------------------------------------------------------------------------------------- |
+| Target organization | 50–200 employees                                                                                          |
+| Shift pattern       | Flexible shifts                                                                                           |
+| Attendance methods  | Employee self-service + HR/Admin                                                                          |
+| Platform            | Responsive web application                                                                                |
+| Core objective      | Centralize employee scheduling, attendance tracking, leave management and HR reporting in one application |
 
-- Leave types and policies.
-- Leave balance management.
-- Leave application and approval workflow.
-- Half-day and full-day leave.
-- Leave history and leave utilization reports.
-- Leave-related notifications.
-- Audit logging of leave actions.
+## User Roles
 
-### Out of scope (future drafts; requirement IDs will continue the sequence)
+| Role        | Summary                                                                  |
+| ----------- | ------------------------------------------------------------------------ |
+| Super Admin | Full system administration.                                              |
+| HR          | Employee, shift, roster, attendance and leave administration; approvals. |
+| Manager     | Team schedules, team attendance and approval of team requests.           |
+| Employee    | View own roster, mark attendance, apply for leave and corrections.       |
 
-- `project_plan.md` §1.1 Employee Management.
-- `project_plan.md` §1.2 Roster Management.
-- `project_plan.md` §1.3 Attendance Management.
-- `project_plan.md` §1.5 Shift Management.
-- `project_plan.md` §1.6 Holiday Management.
-- `project_plan.md` §1.7 Reports & Analytics, except leave utilization reports.
-- `project_plan.md` §1.8 User & Access Management, except what leave requires (roles, approval workflow, audit history).
+Role-based permissions and approval workflows are defined in `REQ-037`–`REQ-039`.
 
-> The Leave Management module is `MOD-004` (see `docs/system-architecture.md`). Every requirement below belongs to it.
-> Business rules extracted from these requirements are recorded in `docs/business-rules.md` as `BR-001`–`BR-013` (Draft, pending answers).
+## Functional Requirements
 
-## 2. User Roles
+### Employee Management
 
-| Role        | Description (leave module context)                                                                                                                                                   |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Employee    | Staff member. Applies for their own leave, views their own leave balances and history, receives decision notifications.                                                              |
-| Manager     | Reporting manager of a team. Views team leave, receives pending-request notifications, gives first-level approval or rejection.                                                      |
-| HR          | Human resources staff. Manages leave types and policies, views all leave records, gives the final approval step when required, adjusts leave balances, views reports and audit logs. |
-| Super Admin | Full access. Everything HR can do, plus user and role administration (owned by User & Access Management).                                                                            |
+| ID      | Requirement                                                                  | Source    |
+| ------- | ---------------------------------------------------------------------------- | --------- |
+| REQ-001 | The system manages employee profiles with a unique employee ID per employee. | Plan §1.1 |
+| REQ-002 | The system manages departments.                                              | Plan §1.1 |
+| REQ-003 | The system manages designations.                                             | Plan §1.1 |
+| REQ-004 | The system supports assigning a reporting manager to an employee.            | Plan §1.1 |
+| REQ-005 | The system stores employee status and employment details.                    | Plan §1.1 |
 
-## 3. Functional Requirements
+### Roster Management
 
-| ID      | Title                                  | Description                                                                                                                                                                                                                                                                                                           | Roles                              | Priority | Module           | Source                                 | Status |
-| ------- | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- | -------- | ---------------- | -------------------------------------- | ------ |
-| REQ-001 | Manage leave types                     | Authorized users can create, view, edit, activate and deactivate leave types. Each type has at least a unique code and a display name. The set of default types and their attributes is pending Q1.                                                                                                                   | HR, Super Admin                    | P2       | Leave Management | `project_plan.md` §1.4                 | Draft  |
-| REQ-002 | Configure leave policies               | Authorized users can configure the policy of a leave type: entitlement or accrual model, approval chain, and applicable validation limits. The exact policy model is pending Q2–Q5.                                                                                                                                   | HR, Super Admin                    | P2       | Leave Management | `project_plan.md` §1.4                 | Draft  |
-| REQ-003 | Manage leave balances                  | The system maintains a leave balance per employee and leave type. Employees can view their own balances; HR and Super Admin can view all balances and adjust them. Adjustments require a mandatory reason and are recorded in the audit trail (REQ-013). The balance source (opening balance, accrual) is pending Q2. | Employee, HR, Super Admin          | P2       | Leave Management | `project_plan.md` §1.4                 | Draft  |
-| REQ-004 | Submit leave request                   | An employee submits a leave request selecting a leave type, start and end dates, and a duration (full-day or half-day). The request may carry an optional note. Whether HR or managers may apply on behalf of an employee is pending Q7.                                                                              | Employee                           | P1       | Leave Management | `project_plan.md` §1.4, §3.3           | Draft  |
-| REQ-005 | Support half-day and full-day leave    | Requests support full-day and half-day durations. The half-day split definition (morning/afternoon or first/second half) and its mapping to shifts, including overnight shifts, is pending Q8.                                                                                                                        | Employee                           | P1       | Leave Management | `project_plan.md` §1.4                 | Draft  |
-| REQ-006 | Validate leave balance                 | The system validates available balance for the requested period when a request is submitted and again when it is approved, and blocks or flags insufficient balance. Whether the balance may go negative is pending Q5.                                                                                               | System                             | P1       | Leave Management | `project_plan.md` §3.3 step 2          | Draft  |
-| REQ-007 | Leave approval workflow                | A submitted request follows an approval chain: the reporting manager gives first-level approval or rejection; when the leave policy requires it, HR gives the final approval. The criteria that trigger the HR step are pending Q4. Approval and rejection are recorded with the approver and timestamp.              | Manager, HR                        | P1       | Leave Management | `project_plan.md` §3.3 steps 3–5, §1.8 | Draft  |
-| REQ-008 | Update balance on approval             | An approved leave reduces the employee's balance for the covered leave type exactly once, in the same database transaction as the status change.                                                                                                                                                                      | System                             | P1       | Leave Management | `project_plan.md` §3.3 step 6          | Draft  |
-| REQ-009 | Reflect leave in attendance and roster | Approved leave is reflected in the attendance and roster for the covered days. Details depend on the Attendance and Roster modules (see Dependencies).                                                                                                                                                                | System                             | P2       | Leave Management | `project_plan.md` §3.3 step 7          | Draft  |
-| REQ-010 | Leave history                          | Employees can view their own request history with statuses. Managers can view history for their team. HR and Super Admin can view all leave history, with filtering and pagination.                                                                                                                                   | Employee, Manager, HR, Super Admin | P2       | Leave Management | `project_plan.md` §1.4                 | Draft  |
-| REQ-011 | Leave utilization reports              | Authorized users can view leave utilization reports by employee, leave type, and period, including department-wise views.                                                                                                                                                                                             | Manager (team), HR, Super Admin    | P3       | Leave Management | `project_plan.md` §1.4, §1.7           | Draft  |
-| REQ-012 | Leave notifications                    | Managers are notified of pending leave requests. Employees are notified when a request is approved or rejected. Notification channels (in-app, email, or both) are pending Q12.                                                                                                                                       | System                             | P2       | Leave Management | `project_plan.md` §3.5                 | Draft  |
-| REQ-013 | Audit trail for leave actions          | Every leave-related action — application, approval, rejection, and balance change — is logged with the actor, timestamp, and before/after values where applicable.                                                                                                                                                    | System                             | P2       | Leave Management | `project_plan.md` §1.8                 | Draft  |
+| ID      | Requirement                                                      | Source    |
+| ------- | ---------------------------------------------------------------- | --------- |
+| REQ-006 | The system supports daily, weekly and monthly roster scheduling. | Plan §1.2 |
+| REQ-007 | The system supports flexible shift assignment.                   | Plan §1.2 |
+| REQ-008 | The system supports employee shift allocation.                   | Plan §1.2 |
+| REQ-009 | The system supports publishing and modifying rosters.            | Plan §1.2 |
+| REQ-010 | The system supports shift swap requests.                         | Plan §1.2 |
+| REQ-011 | The system detects scheduling conflicts during allocation.       | Plan §1.2 |
 
-## 4. Non-Functional Requirements
+### Attendance Management
 
-| ID      | Title                                              | Description                                                                                                                                                 | Type | Roles  | Priority | Module           | Source                        | Status |
-| ------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- | ------ | -------- | ---------------- | ----------------------------- | ------ |
-| REQ-014 | Pagination and query performance                   | Leave history and reports are paginated and backed by indexes on the filtered and sorted columns.                                                           | NFR  | All    | P2       | Leave Management | Project conventions           | Draft  |
-| REQ-015 | Server-side authorization                          | Every leave action is authorized on the server (policies/gates). An employee can never read, modify, or approve another employee's leave (IDOR prevention). | NFR  | All    | P1       | Leave Management | `project_plan.md` §1.8, §2    | Draft  |
-| REQ-016 | Immutable audit records                            | Audit records cannot be edited or deleted through the application.                                                                                          | NFR  | System | P2       | Leave Management | `project_plan.md` §1.8        | Draft  |
-| REQ-017 | Transactional and concurrency-safe balance updates | Balance deduction and request status change happen in one database transaction. Concurrent approvals cannot deduct a balance twice.                         | NFR  | System | P1       | Leave Management | `project_plan.md` §3.3 step 6 | Draft  |
-| REQ-018 | Time zone consistency                              | Leave dates and balance periods are evaluated in the company time zone.                                                                                     | NFR  | System | P2       | Leave Management | `project_plan.md` §2          | Draft  |
-| REQ-019 | Responsive and accessible UI                       | Leave pages are usable on smartphones, tablets, and desktops, and forms are keyboard-accessible.                                                            | NFR  | All    | P3       | Leave Management | `project_plan.md` §2          | Draft  |
+| ID      | Requirement                                                            | Source    |
+| ------- | ---------------------------------------------------------------------- | --------- |
+| REQ-012 | Employees can self check-in and check-out through the employee portal. | Plan §1.3 |
+| REQ-013 | Admin/HR can create attendance records manually.                       | Plan §1.3 |
+| REQ-014 | The system calculates working hours.                                   | Plan §1.3 |
+| REQ-015 | The system tracks late arrivals and early departures.                  | Plan §1.3 |
+| REQ-016 | The system calculates overtime.                                        | Plan §1.3 |
+| REQ-017 | The system supports attendance correction requests.                    | Plan §1.3 |
 
-## 5. Role-Permission Matrix (Leave Module)
+### Leave Management
 
-| Permission                                    | Employee   | Manager        | HR         | Super Admin |
-| --------------------------------------------- | ---------- | -------------- | ---------- | ----------- |
-| View own leave balance and history            | Yes        | Yes            | Yes        | Yes         |
-| Submit own leave request                      | Yes        | Yes            | Yes        | Yes         |
-| Withdraw or cancel a request                  | Pending Q7 | Pending Q7     | Pending Q7 | Pending Q7  |
-| Approve or reject team requests (first level) | No         | Yes (own team) | Yes        | Yes         |
-| Give final HR approval when required          | No         | No             | Yes        | Yes         |
-| Apply on behalf of an employee                | No         | Pending Q7     | Pending Q7 | Pending Q7  |
-| Manage leave types and policies               | No         | No             | Yes        | Yes         |
-| View all leave records                        | No         | Own team only  | Yes        | Yes         |
-| Adjust leave balances                         | No         | No             | Yes        | Yes         |
-| View leave utilization reports                | No         | Own team only  | Yes        | Yes         |
-| View leave audit log                          | No         | No             | Yes        | Yes         |
+| ID      | Requirement                                          | Source    |
+| ------- | ---------------------------------------------------- | --------- |
+| REQ-018 | The system manages leave types and leave policies.   | Plan §1.4 |
+| REQ-019 | The system manages leave balances.                   | Plan §1.4 |
+| REQ-020 | The system supports leave application and approval.  | Plan §1.4 |
+| REQ-021 | The system supports half-day and full-day leave.     | Plan §1.4 |
+| REQ-022 | The system provides leave history and leave reports. | Plan §1.4 |
 
-## 6. Edge Cases
+### Shift Management
 
-| ID    | Edge case                                                        | Related requirements | Disposition                                                 |
-| ----- | ---------------------------------------------------------------- | -------------------- | ----------------------------------------------------------- |
-| EC-01 | Two requests covering the same dates for one employee            | REQ-004, REQ-006     | Open Q11 (block or warn)                                    |
-| EC-02 | Balance consumed after submission but before approval            | REQ-006, REQ-008     | Re-validate at approval; override rule pending Q5           |
-| EC-03 | Leave spanning weekends, holidays, or weekly offs                | REQ-006, REQ-008     | Pending Q5                                                  |
-| EC-04 | Half-day leave on an overnight or flexible shift                 | REQ-005              | Pending Q8                                                  |
-| EC-05 | Request withdrawn after first approval but before final approval | REQ-007              | State machine must cover intermediate states                |
-| EC-06 | Employee has no reporting manager, or the manager is unavailable | REQ-007              | Escalation rule pending Q6                                  |
-| EC-07 | Two approvers act on the same request concurrently               | REQ-007, REQ-008     | Idempotent state transitions, transaction locking (REQ-017) |
-| EC-08 | Back-dated leave application                                     | REQ-004, REQ-007     | Pending Q9                                                  |
-| EC-09 | Inactive or terminated employee submits a request                | REQ-004              | Pending Q10                                                 |
-| EC-10 | Balance period boundary (calendar year vs. anniversary)          | REQ-003, REQ-006     | Pending Q13                                                 |
-| EC-11 | Balance adjustment makes the balance negative                    | REQ-003, REQ-006     | Pending Q5                                                  |
+| ID      | Requirement                                                     | Source    |
+| ------- | --------------------------------------------------------------- | --------- |
+| REQ-023 | HR can create custom shifts.                                    | Plan §1.5 |
+| REQ-024 | Shifts support flexible start and end times.                    | Plan §1.5 |
+| REQ-025 | Shifts support break duration configuration.                    | Plan §1.5 |
+| REQ-026 | The system supports overnight shifts (shift spanning midnight). | Plan §1.5 |
+| REQ-027 | Shifts support grace period configuration.                      | Plan §1.5 |
 
-## 7. Dependencies
+### Holiday Management
 
-| Dependency                                               | Needed for                     | Status                                  |
-| -------------------------------------------------------- | ------------------------------ | --------------------------------------- |
-| User & Access Management (roles, permissions)            | REQ-007, REQ-015               | Not yet designed                        |
-| Employee Management (reporting manager, employee status) | REQ-004, REQ-007, EC-06, EC-09 | Not yet designed                        |
-| Attendance Management                                    | REQ-009                        | Not yet designed                        |
-| Roster Management                                        | REQ-009                        | Not yet designed                        |
-| Holiday Management and weekly off configuration          | EC-03, balance calculation     | Not yet designed                        |
-| Laravel Notifications and mail configuration             | REQ-012                        | Framework capability, configuration TBD |
-| Third-party services                                     | —                              | None identified                         |
+| ID      | Requirement                                     | Source    |
+| ------- | ----------------------------------------------- | --------- |
+| REQ-028 | The system manages public and company holidays. | Plan §1.6 |
+| REQ-029 | The system supports department-wise holidays.   | Plan §1.6 |
+| REQ-030 | The system supports weekly off configuration.   | Plan §1.6 |
+| REQ-031 | The system provides a holiday calendar.         | Plan §1.6 |
 
-## 8. Assumptions
+### Reports & Analytics
 
-| ID      | Assumption                                                                      | Impact                                              | Confirmed                    |
-| ------- | ------------------------------------------------------------------------------- | --------------------------------------------------- | ---------------------------- |
-| ASM-001 | The four roles are exactly Employee, Manager, HR, and Super Admin.              | Shapes the permission matrix and approval workflow. | Yes (`project_plan.md` §1.8) |
-| ASM-002 | The reporting manager from Employee Management is the first-level approver.     | Determines request routing in REQ-007.              | No                           |
-| ASM-003 | A leave balance is kept per employee and per leave type.                        | Data model of REQ-003.                              | No                           |
-| ASM-004 | The HR approval step is configurable per leave type ("if required" in §3.3).    | State machine of REQ-007.                           | No                           |
-| ASM-005 | Leave types are administratively configurable; no fixed default set is assumed. | REQ-001, REQ-002.                                   | No                           |
-| ASM-006 | HR and Super Admin may adjust leave balances with a mandatory reason.           | REQ-003, REQ-013.                                   | No                           |
+| ID      | Requirement                                                | Source    |
+| ------- | ---------------------------------------------------------- | --------- |
+| REQ-032 | The system generates daily and monthly attendance reports. | Plan §1.7 |
+| REQ-033 | The system generates employee-wise attendance reports.     | Plan §1.7 |
+| REQ-034 | The system generates leave utilization reports.            | Plan §1.7 |
+| REQ-035 | The system generates late arrival and overtime reports.    | Plan §1.7 |
+| REQ-036 | The system provides department-wise analytics.             | Plan §1.7 |
 
-## 9. Open Questions
+### User & Access Management
 
-| #   | Question                                                                                                                                                                         | Blocking | Answer | Date |
-| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ------ | ---- |
-| Q1  | Which leave types must the system support out of the box (e.g., annual, sick, casual, unpaid)?                                                                                   | Yes      | —      | —    |
-| Q2  | What is the entitlement model per leave type: fixed annual grant, accrual, or unlimited? If accrual, at what frequency? Does probation or tenure affect eligibility?             | Yes      | —      | —    |
-| Q3  | Do unused balances carry over to the next period, and do they expire?                                                                                                            | Yes      | —      | —    |
-| Q4  | Which requests require HR approval after manager approval (by type, duration, amount)?                                                                                           | Yes      | —      | —    |
-| Q5  | Are weekends, holidays, and weekly offs deducted from the balance when a leave spans them? May a balance go negative, and is there a maximum consecutive-days limit per request? | Yes      | —      | —    |
-| Q6  | What happens when an employee has no reporting manager or the manager does not act? Is there an escalation rule or timeout?                                                      | Yes      | —      | —    |
-| Q7  | Can HR or managers apply on behalf of an employee? Can employees withdraw pending requests or cancel approved leave, and within what window?                                     | Yes      | —      | —    |
-| Q8  | How is a half-day defined (morning/afternoon, or first/second half) and how does it apply to flexible or overnight shifts?                                                       | Yes      | —      | —    |
-| Q9  | Are back-dated leave applications allowed, and under which approval rules?                                                                                                       | Yes      | —      | —    |
-| Q10 | Can inactive or terminated employees submit requests? Who can submit on their behalf after separation?                                                                           | Yes      | —      | —    |
-| Q11 | Should overlapping leave requests for the same employee be blocked at submission, or allowed with a warning?                                                                     | No       | —      | —    |
-| Q12 | Which notification channels are required for leave events: in-app only, email, or both?                                                                                          | No       | —      | —    |
-| Q13 | Is the balance period the calendar year or the employee's anniversary date?                                                                                                      | No       | —      | —    |
-| Q14 | Is a rejection reason required or optional when rejecting a request?                                                                                                             | No       | —      | —    |
+| ID      | Requirement                                                      | Source    |
+| ------- | ---------------------------------------------------------------- | --------- |
+| REQ-037 | The system supports Super Admin, HR, Manager and Employee roles. | Plan §1.8 |
+| REQ-038 | The system enforces role-based permissions.                      | Plan §1.8 |
+| REQ-039 | The system supports approval workflows.                          | Plan §1.8 |
+| REQ-040 | The system records activity logs and audit history.              | Plan §1.8 |
+
+### Cross-Module Workflows
+
+| ID      | Requirement                                                                                                                                                                                         | Source    |
+| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
+| REQ-041 | Roster workflow: create shift, create roster, assign employees, validate conflicts, publish roster, employees view schedules; managers approve shift swaps.                                         | Plan §3.1 |
+| REQ-042 | Attendance workflow: check-in, record server timestamp, compare against assigned roster, check-out, calculate working hours and late/overtime, update attendance; HR can create or correct records. | Plan §3.2 |
+| REQ-043 | Leave workflow: apply, validate leave balance, manager approval, HR approval if required, update balance on approval, reflect approved leave in attendance and roster.                              | Plan §3.3 |
+| REQ-044 | Attendance correction workflow: employee submits correction, manager reviews, HR approves or rejects, approved changes recorded with audit history.                                                 | Plan §3.4 |
+| REQ-045 | Notifications: roster published, shift changed, pending leave for managers, leave decision for employees, reminders for missing check-outs.                                                         | Plan §3.5 |
+
+### Non-Functional Requirements
+
+| ID      | Requirement                                                                                                 | Source         |
+| ------- | ----------------------------------------------------------------------------------------------------------- | -------------- |
+| REQ-046 | The application is a responsive web application usable on smartphones, tablets and desktops.                | Plan §2, Scope |
+| REQ-047 | The application supports an organization of 50–200 employees.                                               | Plan Scope     |
+| REQ-048 | Scheduling, attendance tracking, leave management and HR reporting are centralized in a single application. | Plan Scope     |
+
+## Platform Constraints
+
+From the plan and the current project scaffolding. Detailed design decisions belong to `docs/system-architecture.md`.
+
+| Constraint     | Value                      |
+| -------------- | -------------------------- |
+| Backend        | Laravel 13 / PHP 8.3       |
+| Frontend       | React 19 with Inertia.js 3 |
+| UI             | Tailwind CSS 4             |
+| Database       | MySQL                      |
+| Authentication | Laravel Authentication     |
+| Authorization  | Laravel Policies / RBAC    |
+| Deployment     | Ubuntu, Nginx, PHP-FPM     |
+
+## Open Questions
+
+None. All 12 questions were answered by the user on 2026-11-30. The answers are registered as `REQ-049`–`REQ-080` below.
+
+## Finalized Requirements (Answers to Open Questions)
+
+### Overtime (Q1)
+
+| ID      | Requirement                                                                       | Source                 |
+| ------- | --------------------------------------------------------------------------------- | ---------------------- |
+| REQ-049 | Overtime is calculated for time worked beyond the scheduled shift end.            | Q1 answer (2026-11-30) |
+| REQ-050 | Overtime requires approval by the reporting manager and final verification by HR. | Q1 answer (2026-11-30) |
+| REQ-051 | Approved and pending overtime are recorded separately.                            | Q1 answer (2026-11-30) |
+
+### Leave Policies (Q2)
+
+| ID      | Requirement                                                                                                                                                             | Source                 |
+| ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| REQ-052 | Leave quotas are configurable per employee and per leave type.                                                                                                          | Q2 answer (2026-11-30) |
+| REQ-053 | Leave accrual: CL and SL are allocated yearly; EL is accrued monthly.                                                                                                   | Q2 answer (2026-11-30) |
+| REQ-054 | The leave cycle is the calendar year (January–December).                                                                                                                | Q2 answer (2026-11-30) |
+| REQ-055 | Every leave request goes first to the employee's reporting manager (hierarchy: Employee → Reporting Manager → HR if applicable). Employees cannot apply directly to HR. | Q2 answer (2026-11-30) |
+| REQ-056 | Additional HR approval is required only for specific conditions: long-duration leave, LWP and special leave.                                                            | Q2 answer (2026-11-30) |
+| REQ-057 | The system validates available leave balance before accepting paid leave applications and updates the balance automatically after final approval.                       | Q2 answer (2026-11-30) |
+| REQ-058 | Employees can apply for Leave Without Pay (LWP), subject to company policy.                                                                                             | Q2 answer (2026-11-30) |
+| REQ-059 | Employees can request cancellation of pending or approved leave, subject to applicable approval rules.                                                                  | Q2 answer (2026-11-30) |
+| REQ-060 | HR/Admin can configure leave types, quotas, accrual rules and approval policies from the Admin Panel.                                                                   | Q2 answer (2026-11-30) |
+
+### Notifications (Q3)
+
+| ID      | Requirement                                                                                                 | Source                 |
+| ------- | ----------------------------------------------------------------------------------------------------------- | ---------------------- |
+| REQ-061 | Notification channels are in-app and email.                                                                 | Q3 answer (2026-11-30) |
+| REQ-062 | Admin can configure system-wide notification rules; employees can manage personal notification preferences. | Q3 answer (2026-11-30) |
+
+### Weekly Off & Holidays (Q4)
+
+| ID      | Requirement                                                                                       | Source                 |
+| ------- | ------------------------------------------------------------------------------------------------- | ---------------------- |
+| REQ-063 | Weekly off supports an organization-wide default plus department and employee overrides.          | Q4 answer (2026-11-30) |
+| REQ-064 | One common organization-wide holiday calendar is used; HR/Admin manages weekly offs and holidays. | Q4 answer (2026-11-30) |
+| REQ-065 | Weekly offs and holidays are considered during attendance calculations.                           | Q4 answer (2026-11-30) |
+
+### Employee ID (Q5)
+
+| ID      | Requirement                                                                                                                                                                                                                                          | Source                 |
+| ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| REQ-066 | Employee IDs are generated automatically by the system with a format fully customizable by Admin. IDs are unique, are not reused after employee deletion, and the internal primary key (`id`) stays separate from the employee ID (`employee_code`). | Q5 answer (2026-11-30) |
+
+### Attendance Corrections (Q6)
+
+| ID      | Requirement                                                                                                                                                                                                                | Source                 |
+| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| REQ-067 | Correctable fields are check-in time, check-out time, attendance date and assigned shift. Requests can be submitted by the employee, the reporting manager and HR/Admin. A correction reason is mandatory.                 | Q6 answer (2026-11-30) |
+| REQ-068 | Corrections require approval by the reporting manager and HR. Original and corrected attendance records are maintained. Supporting attachments are optional. Authorized HR/Admin can override for exceptional corrections. | Q6 answer (2026-11-30) |
+
+### Time Zone (Q7)
+
+| ID      | Requirement                                                                                                                                                 | Source                 |
+| ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| REQ-069 | Time zone configuration uses an organization default with an employee-wise override. The default time zone is `Asia/Kolkata` (IST, UTC+5:30).               | Q7 answer (2026-11-30) |
+| REQ-070 | Timestamps are stored in UTC in the database and converted to the configured local time zone for display.                                                   | Q7 answer (2026-11-30) |
+| REQ-071 | Shift and attendance calculations use the assigned employee/organization time zone. Changing the time zone must not alter historical attendance timestamps. | Q7 answer (2026-11-30) |
+
+### Ad-hoc Attendance (Q8)
+
+| ID      | Requirement                                                                                                                                                                                                                                                                            | Source                 |
+| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| REQ-072 | Employees can check in without an assigned shift/roster; the attendance status is `Unassigned Shift`. The employee must provide a reason. The reporting manager verifies the record and HR/Admin can review it. Ad-hoc attendance does not automatically qualify as approved overtime. | Q8 answer (2026-11-30) |
+
+### Half-Day Leave (Q9)
+
+| ID      | Requirement                                                                                                                                                                                                                                                                                               | Source                 |
+| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| REQ-073 | Half-day leave supports First Half and Second Half options. Check-in and check-out are mandatory during the working half. Duration is calculated from assigned shift working hours; 0.5 day is deducted from the leave balance; half-day leave and actual attendance are linked in the attendance record. | Q9 answer (2026-11-30) |
+
+### Grace Periods & Break Durations (Q10)
+
+| ID      | Requirement                                                                                                                                 | Source                  |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
+| REQ-074 | Grace period: organization default with shift-wise override; default is 15 minutes. HR/Admin can customize the values.                      | Q10 answer (2026-11-30) |
+| REQ-075 | Break duration: organization default with shift-wise override; default is 60 minutes. Break duration is excluded from actual working hours. | Q10 answer (2026-11-30) |
+| REQ-076 | Policy changes to grace periods or break durations must not modify previously calculated attendance.                                        | Q10 answer (2026-11-30) |
+
+### Split Shifts (Q11)
+
+| ID      | Requirement                                                                                                                                                                                                                                                                 | Source                  |
+| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
+| REQ-077 | Split shifts are configurable; the default is one shift per employee per day with no fixed system maximum. Each shift session has separate check-in/check-out records. All sessions' working hours are combined for daily calculations. Overlapping shifts are not allowed. | Q11 answer (2026-11-30) |
+
+### Data Retention & Audit (Q12)
+
+| ID      | Requirement                                                                                                                                                                         | Source                  |
+| ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
+| REQ-078 | Retention periods: attendance, leave and roster records and audit logs 5 years; login activity logs 1 year.                                                                         | Q12 answer (2026-11-30) |
+| REQ-079 | Expired records are archived instead of being automatically deleted. Authorized HR/Admin users can access archived historical records.                                              | Q12 answer (2026-11-30) |
+| REQ-080 | The audit trail records original values, updated values, action performed, user ID, timestamp and reason. Historical attendance and audit records must not be silently overwritten. | Q12 answer (2026-11-30) |
+
+## Roster Creation & Bulk Import (Additional Requirement)
+
+### Creation Methods
+
+| ID      | Requirement                                                                                                                                                                                                      | Source                              |
+| ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| REQ-081 | Roster creation is supported by two methods: manual creation in the application and bulk creation via Excel file upload.                                                                                         | Additional requirement (2026-11-30) |
+| REQ-082 | Manual creation supports: selecting one or multiple employees, a shift and a roster date; defining shift start and end date-time; overnight shifts; weekly off assignment; overlap validation; save and publish. | Additional requirement (2026-11-30) |
+
+### Excel Bulk Upload
+
+| ID      | Requirement                                                                                                                                                                                                                                                                                  | Source                              |
+| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| REQ-083 | Excel upload supports: downloading a predefined template; uploading files with multiple roster entries; validating employee IDs, shift assignments, dates and date-time formats; detecting duplicate entries and overlapping shifts; cross-midnight shifts; importing valid records in bulk. | Additional requirement (2026-11-30) |
+| REQ-084 | The import follows a Preview → Validate → Confirm Import → Import Summary flow. Row-wise validation errors are shown before import and invalid records are never silently skipped. HR/Admin can correct the file and upload again. Duplicate roster creation is prevented.                   | Additional requirement (2026-11-30) |
+| REQ-085 | After a successful upload the system saves validated records, displays successful and failed record counts, maintains upload history (uploaded by, upload date and time) and provides an error report for failed rows.                                                                       | Additional requirement (2026-11-30) |
+| REQ-086 | The predefined Excel template contains the columns Employee ID, Shift Name, Roster Date, Start DateTime, End DateTime and Remarks.                                                                                                                                                           | Additional requirement (2026-11-30) |
+
+Template columns:
+
+| Column         | Example          |
+| -------------- | ---------------- |
+| Employee ID    | EMP-2026-0001    |
+| Shift Name     | Night Shift      |
+| Roster Date    | 30-11-2026       |
+| Start DateTime | 30-11-2026 21:00 |
+| End DateTime   | 01-12-2026 03:00 |
+| Remarks        | Regular Shift    |
+
+### Roster Business Rules
+
+| ID      | Requirement                                                                                                                                                                                                                                                                                                        | Source                              |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------- |
+| REQ-087 | Manual and Excel-based roster creation use the same validation rules. Manual and uploaded rosters appear in the same roster calendar. Existing roster records are not silently overwritten. Roster modification and deletion maintain audit history. Only authorized HR/Admin users can create and upload rosters. | Additional requirement (2026-11-30) |
+
+## Assumptions
+
+Explicit assumptions made during the initial draft, with their resolution status after the user's answers (2026-11-30):
+
+- A1. All time-based calculations use a single organization time zone. → Superseded by `REQ-069`–`REQ-071` (organization default + employee override).
+- A2. Notifications are in-app as a minimum; email is optional. → Superseded by `REQ-061` (in-app + email).
+- A3. Leave balances are tracked per employee, per leave type, per cycle. → Confirmed by `REQ-052`–`REQ-054`.
+- A4. Shift swaps are requested by employees and approved by managers. → Confirmed (Plan §3.1).
+- A5. Approval flows are two-level: manager, then HR where configured. → Confirmed by `REQ-055`–`REQ-056`.
+
+No unresolved assumptions remain.
 
 ## Change Log
 
-| Date       | Change                                                          | Reason                                          |
-| ---------- | --------------------------------------------------------------- | ----------------------------------------------- |
-| 2026-11-29 | Created initial draft covering the Leave Management module only | User request; `project_plan.md` is the source   |
-| 2026-11-29 | Linked module to `MOD-004` and referenced `BR-001`–`BR-013`     | Consistency with the new architecture documents |
+| Date       | Change                                                                                                                                                                                                                                   | Reason                                                 |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| 2026-11-30 | Created draft requirements register from `project_plan.md`.                                                                                                                                                                              | Initial draft for user review.                         |
+| 2026-11-30 | Registered the user's answers to the 12 open questions (`REQ-049`–`REQ-080`) and the Roster Creation & Bulk Import requirement (`REQ-081`–`REQ-087`); consolidated the Q&A text into the register; marked assumptions A1–A5 as resolved. | User finalized open questions and added a requirement. |
+| 2026-11-30 | Requirements approved by the user; document status set to Approved (2026-11-30)                                                                                                                                                          |                                                        |

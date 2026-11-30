@@ -1,105 +1,154 @@
 # Technical Decisions
 
-Status: Draft
+Status: Approved
 Owner: System Architect
-Last updated: 2026-11-29
+Last updated: 2026-11-30
 
-## 1. Register
+## Purpose
 
-All decisions are `Proposed` and become `Accepted` only after user approval.
+Register of architectural decisions for the Employee Roster, Attendance & Leave Management System. All decisions are `Proposed` until the user approves them; an ADR becomes `Accepted` only on explicit user approval.
 
-### ADR-001 — Inertia web routes with Wayfinder
+## Decisions
 
-- **Status:** Proposed
-- **Date:** 2026-11-29
-- **Context:** The application is an Inertia v3 + React SPA. The Leave module needs typed navigation from React pages to backend endpoints.
-- **Decision:** Use Inertia web routes in `routes/web.php` with `leave.*` route names and Wayfinder-generated helpers (`@/actions`, `@/routes`) in the frontend. No separate versioned JSON API.
-- **Alternatives considered:** Versioned JSON API (`/api/v1/...`); manual URL strings. Rejected: no external API consumers; hand-written URLs are error-prone.
-- **Consequences:** Single routing source of truth; controllers return Inertia responses; typed helpers regenerate on route changes.
+### ADR-001 — Roles as a PHP enum on `users.role` with Policies (no permission package)
 
-### ADR-002 — Business logic in action classes, thin controllers
+- **Status:** Accepted
+- **Date:** 2026-11-30
+- **Context:** Four roles are required (REQ-037). The codebase already has an empty `App\Role` enum and a stub `EnsureUserHasRole` middleware. Permissions are role-centric, not fine-grained per-user.
+- **Decision:** Store a single `role` enum column (`super_admin`, `hr`, `manager`, `employee`) on `users`; enforce authorization with Laravel Policies and the `EnsureUserHasRole` middleware; `Gate::before` grants everything to Super Admin.
+- **Alternatives considered:** spatie/laravel-permission (extra dependency, more complex than needed); role tables and pivot (overhead without per-user permission grants).
+- **Consequences:** No new dependency; simple querying; adding a fifth role later requires a migration and policy updates.
 
-- **Status:** Proposed
-- **Date:** 2026-11-29
-- **Context:** The leave workflow has multi-step operations (submit, decide, adjust) that must never be duplicated.
-- **Decision:** Each business operation is one class in `app/Actions/Leave`; controllers stay thin and call actions; Form Requests own static validation.
-- **Alternatives considered:** Logic in controllers (duplication, untestable); repository/service layer (abstraction without benefit at this scale).
-- **Consequences:** Single place to enforce BR-001..BR-013; unit-testable without HTTP layer.
+### ADR-002 — Inertia web routes only, no JSON API
 
-### ADR-003 — String columns with PHP enum casts; types as rows
+- **Status:** Accepted
+- **Date:** 2026-11-30
+- **Context:** The application is an internal responsive web app (REQ-046); the starter uses Inertia with a single route; Wayfinder is installed.
+- **Decision:** All pages and actions are Inertia routes with Wayfinder-generated typed helpers; no `api.php` routes or API Resources.
+- **Alternatives considered:** versioned JSON API + separate SPA (double the surface, no consumer); hybrid API for future mobile (can be added later).
+- **Consequences:** Simpler security (session + CSRF); if a mobile client is required later, a JSON API can be layered on the same services.
 
-- **Status:** Proposed
-- **Date:** 2026-11-29
-- **Context:** Request statuses and approval levels are closed sets; leave types are user-configurable.
-- **Decision:** Closed sets (status, duration, level, action, transaction type, entitlement model) are string columns cast with PHP-backed enums. Leave types are rows in `leave_types`.
-- **Alternatives considered:** DB-native ENUM (migration pain); lookup tables for statuses (overkill).
-- **Consequences:** Typed PHP behavior, readable DB values, no enum migrations for new statuses.
+### ADR-003 — Thin controllers with Actions/Services and Form Requests
 
-### ADR-004 — Half-day as 0.5 days in `decimal(5,1)`
+- **Status:** Accepted
+- **Date:** 2026-11-30
+- **Context:** Attendance calculation, roster conflict detection, leave balance updates and approvals are complex and reused across controllers, reports and the scheduler.
+- **Decision:** Business logic lives in `app/Services` (calculation engines: `AttendanceCalculationService`, `RosterConflictService`, `LeaveBalanceService`, `EmployeeCodeGenerator`, `ExcelRosterImportService`) and single-operation `app/Actions`; controllers authorize, validate and delegate.
+- **Alternatives considered:** logic in controllers (duplication across report/scheduler paths); repository layer (unnecessary abstraction over Eloquent).
+- **Consequences:** One place per rule (BR register points at services); unit-testable engines without HTTP.
 
-- **Status:** Proposed
-- **Date:** 2026-11-29
-- **Context:** The plan requires half-day and full-day leave; balance arithmetic must be exact.
-- **Decision:** Durations are stored in days with 0.5 granularity (`decimal(5,1)`); all balance math stays in half-day units.
-- **Alternatives considered:** Integer half-day units; float days. Rejected: decimals are self-documenting; floats risk rounding errors.
-- **Consequences:** Exact balance accounting; `days` computed at submission; `half_split` pending Q8.
+### ADR-004 — MySQL 8 with UTC storage and time/datetime split
 
-### ADR-005 — Immutable ledger for balances
+- **Status:** Accepted
+- **Date:** 2026-11-30
+- **Context:** Plan mandates MySQL; BR-019/BR-020 mandate UTC storage with organization default + employee timezone overrides; overnight shifts span midnight.
+- **Decision:** `datetime` (UTC) for actual events (check-in/out, roster start/end), `date` for calendar dates, `time` for shift templates; Carbon converts at the calculation/display boundary using the employee's effective timezone.
+- **Alternatives considered:** local-time storage (breaks on timezone changes); epoch integers (loss of MySQL date functions for reporting).
+- **Consequences:** Historical timestamps stay immutable when timezone settings change; reporting uses `CONVERT_TZ`/Carbon consistently.
 
-- **Status:** Proposed
-- **Date:** 2026-11-29
-- **Context:** Balances change from openings, adjustments, deductions and refunds and must be auditable (REQ-003, REQ-013).
-- **Decision:** Every balance change is an immutable `leave_balance_transactions` row; `leave_balances.available_balance` is a cached running value updated in the same DB transaction.
-- **Alternatives considered:** Mutating a single balance column only (no audit trail); recomputing from requests on read (complex, slow).
-- **Consequences:** Full auditability and cheap reads; slight write overhead per decision.
+### ADR-005 — Materialized leave balances updated on approval, accrual via scheduler
 
-### ADR-006 — Shared immutable `activity_logs` table
+- **Status:** Accepted
+- **Date:** 2026-11-30
+- **Context:** BR-004/BR-005/BR-009 require per-employee per-type quotas, yearly CL/SL allocation, monthly EL accrual and automatic balance updates after final approval.
+- **Decision:** A `leave_balances` row per (employee, leave_type, cycle_year) stores `opening`, `accrued`, `used`, `closing`; the scheduler runs monthly EL accrual and yearly CL/SL allocation; the leave service updates `used` transactionally on final approval only.
+- **Alternatives considered:** computing balances on the fly from leave history (expensive, fragile across corrections); third-party accrual libraries.
+- **Consequences:** Fast, auditable balances; requires correct scheduler setup and locking on concurrent approvals.
 
-- **Status:** Proposed
-- **Date:** 2026-11-29
-- **Context:** §1.8 requires activity logs and audit history across the system; the Leave module is first.
-- **Decision:** One generic `activity_logs` table with a morph subject, actor, action, before/after JSON. Owned by MOD-008; Leave writes to it now.
-- **Alternatives considered:** Per-module audit tables (fragmented); third-party activity-log package (new dependency).
-- **Consequences:** Single audit viewer and retention policy later; slight JSON snapshot overhead.
+### ADR-006 — Custom `activity_logs` audit table (no activity-log package)
 
-### ADR-007 — Leave types: `is_active` flag, no soft delete
+- **Status:** Accepted
+- **Date:** 2026-11-30
+- **Context:** BR-027/BR-028 require an audit trail with original/updated values, actor, action, timestamp and reason, with archive-not-delete retention.
+- **Decision:** A framework-native `activity_logs` table written by model events/services on sensitive mutations; a scheduled archive job marks expired rows.
+- **Alternatives considered:** spatie/laravel-activitylog (new dependency, retention customization is custom anyway); appending to model events only (misses workflow decisions without model changes).
+- **Consequences:** Full control over retention and fields; manual recording discipline required in services.
 
-- **Status:** Proposed
-- **Date:** 2026-11-29
-- **Context:** Leave types are referenced by requests, balances and ledgers and must never be hard-deleted.
-- **Decision:** Types are deactivated via `is_active`; soft deletes are not used for leave tables.
-- **Alternatives considered:** Soft deletes (MySQL unique `code` collides across trashed rows); hard delete with cascade (destroys history).
-- **Consequences:** Historical integrity; `code` stays unique; UI filters on `is_active`.
+### ADR-007 — In-app notifications via framework database notifications + queued email
 
-### ADR-008 — No new dependencies for the Leave module
+- **Status:** Accepted
+- **Date:** 2026-11-30
+- **Context:** REQ-045/REQ-061/REQ-062 require in-app and email notifications with admin rules and personal preferences.
+- **Decision:** Use Laravel's built-in `notifications` table for in-app items and queued mailables for email; a `notification_preferences` concept governs per-user delivery; admin rules stored as settings.
+- **Alternatives considered:** real-time push via broadcasting (not required for v1); external mail API.
+- **Consequences:** No new packages; email delivery depends on configured mailer and queue worker.
 
-- **Status:** Proposed
-- **Date:** 2026-11-29
-- **Context:** The starter kit already provides Inertia, Wayfinder, Pest, Pint, Larastan.
-- **Decision:** Use framework features (Form Requests, Policies, Notifications, Jobs, Scheduler) only; no new Composer/NPM packages.
-- **Alternatives considered:** Approval-flow or audit packages; date libraries. Rejected: unnecessary coupling.
-- **Consequences:** Smaller surface; any future package needs its own ADR and user approval.
+### ADR-008 — Excel import/export with `maatwebsite/excel`
 
-### ADR-009 — Dates as `date` in company time zone
+- **Status:** Accepted
+- **Date:** 2026-11-30
+- **Context:** REQ-083–REQ-086 require a template download, row-level validation, preview, confirm and error reports for roster bulk upload.
+- **Decision:** Use `maatwebsite/excel` for reading/writing `.xlsx` files.
+- **Alternatives considered:** `phpoffice/phpspreadsheet` directly (more code, no Laravel integration); CSV-only (requirement explicitly says Excel).
+- **Consequences:** **New dependency — requires user approval before installation.** Queue the import job to keep uploads responsive.
 
-- **Status:** Proposed
-- **Date:** 2026-11-29
-- **Context:** Leave is day-based; the plan targets one company.
-- **Decision:** Leave boundaries are stored as `date` columns evaluated in the company time zone (`app.timezone`); timestamps remain UTC.
-- **Alternatives considered:** UTC instants for leave boundaries (wrong across midnight shifts); per-user time zones (not required by the plan).
-- **Consequences:** Simple date arithmetic; period boundaries pending Q13.
+### ADR-009 — Two-level approval flow as request state machines + polymorphic `approvals` table
 
-### ADR-010 — Step-based approval chain
+- **Status:** Accepted
+- **Date:** 2026-11-30
+- **Context:** Leaves, overtime, corrections and swaps each follow manager → HR (where applicable) steps (BR-007, BR-008, BR-018, BR-039) and must keep a decision trail.
+- **Decision:** Each request carries a status column (pending → manager_approved → approved / rejected / cancelled); every decision writes an `approvals` row (approver, level, decision, comment, decided_at); policies enforce step order and approver rights.
+- **Alternatives considered:** per-entity approval tables (duplication); generic workflow package (over-engineering).
+- **Consequences:** Uniform approval UI and audit; status transitions are service-enforced.
 
-- **Status:** Proposed
-- **Date:** 2026-11-29
-- **Context:** §3.3 defines a two-level chain whose second level is conditional ("if required").
-- **Decision:** The chain is stored as `leave_request_steps` rows (one per level), with a unique constraint per level and the next action determined from the pending step.
-- **Alternatives considered:** Single approver column (cannot express two levels); hardcoded two-field state machine (breaks if the chain changes).
-- **Consequences:** Chain is configurable per type; concurrency-safe; `pending_hr` state exists only when policy requires.
+### ADR-010 — Roster overlap detection in the service layer
+
+- **Status:** Accepted
+- **Date:** 2026-11-30
+- **Context:** BR-035 requires rejecting overlapping shifts per employee, including cross-midnight and split shifts, for both manual and Excel flows.
+- **Decision:** `RosterConflictService` checks `(employee_id, roster_date)` windows (accounting for overnight spans) before every create/import; the DB adds an index but no exclusion constraint.
+- **Alternatives considered:** MySQL exclusion/generated-column constraints (no native exclusion constraint support).
+- **Consequences:** Centralized, testable conflict rules; application-level check is authoritative.
+
+### ADR-011 — Queue and scheduler configuration
+
+- **Status:** Accepted
+- **Date:** 2026-11-30
+- **Context:** Notifications, Excel imports and reminders should not block requests (REQ-045); accrual and retention are periodic (BR-005, BR-027).
+- **Decision:** Queue driver `database` locally, `redis` in production; scheduled commands: daily missing check-out + pending-approval reminders, monthly EL accrual, yearly CL/SL allocation, weekly retention archive.
+- **Alternatives considered:** synchronous email/imports (blocking, fragile); external cron service.
+- **Consequences:** Requires a queue worker and the Laravel scheduler configured in production (documented in deployment).
+
+### ADR-012 — Soft deletes plus retention archiving
+
+- **Status:** Accepted
+- **Date:** 2026-11-30
+- **Context:** BR-027/BR-028 forbid silent deletion and require archive-after-retention with HR/Admin access.
+- **Decision:** Soft deletes on master/operational tables; expired rows are marked `archived_at` (activity logs) or filtered by age in archived views; HR/Admin retain read access to archived data.
+- **Alternatives considered:** hard deletes (violates BR-027); moving rows to archive tables (schema duplication).
+- **Consequences:** History preserved; periodic archive job keeps hot tables small.
+
+### ADR-013 — Admin-created accounts only (no public self-registration)
+
+- **Status:** Accepted
+- **Date:** 2026-11-30
+- **Context:** The system is internal (50–200 employees); users map 1:1 to employees (REQ-001) and roles are assigned by HR.
+- **Decision:** Registration is invite-only; HR/Super Admin create user accounts and employee profiles; the starter registration page is restricted or removed.
+- **Alternatives considered:** open registration (no approval workflow exists for new accounts).
+- **Consequences:** Controlled onboarding; first Super Admin must be seeded.
+
+## Architecture Decisions Rules Approval
+
+| Architecture Decisions Rules ID | Status   |
+| ------------------------------- | -------- |
+| ADR-001                         | Approved |
+| ADR-002                         | Approved |
+| ADR-003                         | Approved |
+| ADR-004                         | Approved |
+| ADR-005                         | Approved |
+| ADR-006                         | Approved |
+| ADR-007                         | Approved |
+| ADR-008                         | Approved |
+| ADR-009                         | Approved |
+| ADR-010                         | Approved |
+| ADR-011                         | Approved |
+| ADR-012                         | Approved |
+| ADR-013                         | Approved |
 
 ## Change Log
 
-| Date       | Change                                                    | Reason                                           |
-| ---------- | --------------------------------------------------------- | ------------------------------------------------ |
-| 2026-11-29 | Created draft ADR register for Leave Management (MOD-004) | Project Manager flagged this document as missing |
+| Date       | Change                                                                     | Reason                                          |
+| ---------- | -------------------------------------------------------------------------- | ----------------------------------------------- |
+| 2026-11-30 | Drafted 13 proposed architectural decisions.                               | Architecture stage after requirements approval. |
+| 2026-11-30 | Approve proposed architectural decisions.                                  |                                                 |
+| 2026-11-30 | Synced ADR statuses from Proposed to Accepted to match the approval table. | Status consistency after user approval.         |

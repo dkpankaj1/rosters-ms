@@ -1,161 +1,165 @@
 # System Architecture
 
-Status: Draft
+Status: Approved
 Owner: System Architect
-Last updated: 2026-11-29
+Last updated: 2026-11-30
 
-## 1. Detected Stack and Versions
+## Purpose
 
-| Layer               | Technology                            | Version constraint | Source               |
-| ------------------- | ------------------------------------- | ------------------ | -------------------- |
-| Language            | PHP                                   | `^8.3`             | `composer.json`      |
-| Framework           | Laravel                               | `^13.17`           | `composer.json`      |
-| Server-side adapter | inertiajs/inertia-laravel             | `^3.0`             | `composer.json`      |
-| Route type helpers  | laravel/wayfinder                     | `^0.1.14`          | `composer.json`      |
-| Frontend            | React                                 | `^19.2`            | `package.json`       |
-| React adapter       | @inertiajs/react                      | `^3.0`             | `package.json`       |
-| CSS                 | Tailwind CSS                          | `^4.0`             | `package.json`       |
-| Testing             | Pest                                  | `^4.7`             | `composer.json`      |
-| Formatting          | Pint                                  | `^1.27`            | `composer.json`      |
-| Static analysis     | Larastan (PHPStan)                    | `^3.9`             | `composer.json`      |
-| Database target     | MySQL                                 | —                  | `project_plan.md` §2 |
-| Auth guard          | `web` session guard, `users` provider | —                  | `config/auth.php`    |
+This document defines the architecture for the Employee Roster, Attendance & Leave Management System. It is the source of truth for the Laravel Developer and the QA Tester. Requirements are registered in `docs/requirements.md` (`REQ-001`–`REQ-087`, Approved 2026-11-30). Business rules live in `docs/business-rules.md`, the database design in `docs/database-schema.md`, routes in `docs/api-design.md` and decisions in `docs/technical-decisions.md`.
 
-Notes:
+## Detected Stack and Versions
 
-- The local default database connection is `sqlite` via env; MySQL is the production target per `project_plan.md` §2.
-- This draft covers the **Leave Management module (MOD-004)** only. Other modules are registered below but not designed yet.
+| Layer           | Technology                 | Version                                | Source                         |
+| --------------- | -------------------------- | -------------------------------------- | ------------------------------ |
+| Language        | PHP                        | ^8.3                                   | `composer.json`                |
+| Framework       | Laravel                    | ^13.17                                 | `composer.json`                |
+| SPA integration | inertiajs/inertia-laravel  | ^3.0                                   | `composer.json`                |
+| Typed routes    | laravel/wayfinder          | ^0.1.14                                | `composer.json`                |
+| Frontend        | React + @inertiajs/react   | ^19 / ^3.0                             | `package.json`                 |
+| UI              | Tailwind CSS (Vite plugin) | ^4.0                                   | `package.json`                 |
+| Database        | MySQL                      | 8.x (connection provided by framework) | `config/database.php`, plan §2 |
+| Testing         | Pest + pest-plugin-laravel | ^4                                     | `composer.json`                |
+| Static analysis | Larastan / PHPStan         | ^3.9                                   | `composer.json`                |
+| Code style      | Laravel Pint               | ^1.27                                  | `composer.json`                |
+| Deployment      | Ubuntu, Nginx, PHP-FPM     | —                                      | plan §2                        |
 
-## 2. Architecture Overview
+Existing codebase facts: `User` model (name, email, password), an empty `App\Role` enum placeholder, a stub `EnsureUserHasRole` middleware, an empty `add_role_to_users_table` migration, and a single Inertia route `home`. The architecture below replaces the placeholders.
+
+## Architecture Overview
+
+A monolithic Laravel application serving an Inertia.js React SPA. All pages are Inertia routes; there is no separate JSON API (ADR-002). Authorization is role + policy based (ADR-001). Business logic lives in action/service classes; controllers stay thin (ADR-003).
 
 ```mermaid
-flowchart LR
-    subgraph Browser
-        UI[React + Inertia pages]
+flowchart TD
+    subgraph Client
+        R[React 19 pages<br/>Tailwind CSS 4]
     end
-    subgraph Laravel
-        R[routes/web.php]
-        C[Controllers]
-        FR[Form Requests]
-        A[Actions/Leave]
-        P[Policies]
-        M[Models]
-        N[Notifications]
-        Q[(Queue)]
-    end
-    DB[(MySQL)]
-    UI -->|Inertia visits| R
-    R --> C
-    C --> FR
-    C --> A
-    A --> M
-    A --> P
-    A --> N
-    N --> Q
-    M --> DB
+    R -->|Inertia requests / JSON| L[Laravel 13]
+    L --> M[Route -> Middleware<br/>auth, EnsureUserHasRole]
+    M --> C[Thin Controllers<br/>Inertia::render / redirect]
+    C --> FR[Form Requests<br/>validation]
+    FR --> SVC[Actions / Services<br/>business logic, transactions]
+    SVC --> POL[Policies / Gates<br/>authorization]
+    POL --> DB[(MySQL 8<br/>UTC storage)]
+    SVC --> Q[(Queue<br/>notifications, mail, imports)]
+    Q --> N[In-app notifications + Email]
+    SCH[Task Scheduler<br/>EL accrual, reminders, retention] --> SVC
 ```
 
-### Request flow for the leave approval chain
+### Request Flow
 
-```text
-Employee submits
-  -> StoreLeaveRequest (Form Request) validates static rules
-  -> SubmitLeaveRequest action validates type active, dates, balance (REQ-006),
-     overlap (pending Q11); creates request + first step
-  -> status = pending_manager; manager notified (REQ-012)
-Manager decision (first level)
-  -> LeaveDecision action: policy check (own team), re-validate balance
-  -> if policy requires HR approval (pending Q4): status = pending_hr
-  -> else: status = approved -> deduct balance once in DB transaction (REQ-008)
-  -> ledger transaction + audit log (REQ-013)
-HR decision (final level, when required)
-  -> same action at HR level -> approved/rejected
-Approved
-  -> employee notified (REQ-012)
-  -> LeaveApproved event emitted; Attendance (MOD-003) and Roster (MOD-002)
-     consume it to reflect the leave (REQ-009)
-```
+1. Browser sends an Inertia request to a named Laravel route (Wayfinder-generated TypeScript functions from `@/routes` / `@/actions`).
+2. `auth` middleware authenticates the session user; `EnsureUserHasRole` enforces role requirements (ADR-001).
+3. The controller authorizes with policies (`$this->authorize('ability', $model)`) and delegates to Form Requests for validation.
+4. Actions/services execute the operation inside database transactions where multi-step; policies are re-checked on every state-changing action.
+5. The response is either `Inertia::render(...)` with page props, a redirect with flash, or a JSON error (`422`, `403`).
 
-## 3. Module Breakdown
+## Module Breakdown
 
-| ID      | Module                   | Responsibility                                                                     | Key entities                                                                                                             | Requirements                     | Depends on                                                                                  |
-| ------- | ------------------------ | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | -------------------------------- | ------------------------------------------------------------------------------------------- |
-| MOD-001 | Employee Management      | Employee profiles, departments, designations, reporting manager, employment status | `employees`, `departments`, `designations`                                                                               | Not drafted                      | MOD-008                                                                                     |
-| MOD-002 | Roster Management        | Daily/weekly/monthly scheduling, shift allocation, publishing, swap requests       | Not drafted                                                                                                              | Not drafted                      | MOD-001, MOD-005, MOD-006                                                                   |
-| MOD-003 | Attendance Management    | Check-in/out, working hours, late/overtime, corrections                            | Not drafted                                                                                                              | Not drafted                      | MOD-001, MOD-002                                                                            |
-| MOD-004 | Leave Management         | Leave types, policies, balances, requests, approvals, history, reports, audit      | `leave_types`, `leave_policies`, `leave_balances`, `leave_requests`, `leave_request_steps`, `leave_balance_transactions` | REQ-001..REQ-019                 | MOD-001 (team scoping), MOD-002, MOD-003 (REQ-009), MOD-006 (EC-03), MOD-008 (roles, audit) |
-| MOD-005 | Shift Management         | Shift templates, breaks, overnight shifts, grace periods                           | Not drafted                                                                                                              | Not drafted                      | —                                                                                           |
-| MOD-006 | Holiday Management       | Public/company/department holidays, weekly offs                                    | Not drafted                                                                                                              | Not drafted                      | MOD-001                                                                                     |
-| MOD-007 | Reports & Analytics      | Attendance, leave utilization, late/overtime and department analytics              | Not drafted                                                                                                              | REQ-011 (leave utilization part) | MOD-003, MOD-004, MOD-001                                                                   |
-| MOD-008 | User & Access Management | Roles, permissions, approval workflow config, activity logs                        | `users`, roles, `activity_logs`                                                                                          | REQ-013, REQ-015 (shared)        | —                                                                                           |
+| ID      | Module                   | Responsibility                                                                                    | Key entities                                     | Requirements                                       | Depends on                         |
+| ------- | ------------------------ | ------------------------------------------------------------------------------------------------- | ------------------------------------------------ | -------------------------------------------------- | ---------------------------------- |
+| MOD-001 | Employee Management      | Employee profiles, employee codes, departments, designations, reporting lines, employment details | `Department`, `Designation`, `Employee`, `User`  | REQ-001–005, REQ-066                               | MOD-008                            |
+| MOD-002 | Shift Management         | Shift templates: times, breaks, grace periods, overnight and split shifts                         | `Shift`                                          | REQ-023–027, REQ-074–077                           | MOD-008                            |
+| MOD-003 | Holiday Management       | Holiday calendar and weekly-off configuration with scoped overrides                               | `Holiday`, `WeeklyOff`                           | REQ-028–031, REQ-063–065                           | MOD-008                            |
+| MOD-004 | Roster Management        | Daily/weekly/monthly rosters, publishing, conflict detection, shift swaps, Excel bulk import      | `Roster`, `RosterImport`, `ShiftSwap`            | REQ-006–011, REQ-081–087                           | MOD-001, MOD-002, MOD-003, MOD-009 |
+| MOD-005 | Attendance Management    | Check-in/out, working hours, late/early, overtime, ad-hoc attendance, corrections                 | `Attendance`, `Overtime`, `AttendanceCorrection` | REQ-012–017, REQ-049–051, REQ-067–068, REQ-072–073 | MOD-003, MOD-004, MOD-008          |
+| MOD-006 | Leave Management         | Leave types, quotas, accrual, balances, applications, two-level approval, cancellations           | `LeaveType`, `Leave`, `LeaveBalance`, `Approval` | REQ-018–022, REQ-052–060, REQ-073                  | MOD-001, MOD-005, MOD-008, MOD-009 |
+| MOD-007 | Reports & Analytics      | Attendance, leave, late/OT and department analytics                                               | (read-only over all modules)                     | REQ-032–036                                        | MOD-004, MOD-005, MOD-006          |
+| MOD-008 | User & Access Management | Users, roles, permissions, settings, activity and audit logs                                      | `User`, `Role`, `ActivityLog`, `Setting`         | REQ-037–040, REQ-078–080, REQ-062                  | —                                  |
+| MOD-009 | Notifications            | In-app + email notifications, admin rules and personal preferences                                | `Notification`, `NotificationSetting`            | REQ-045, REQ-061–062                               | MOD-004, MOD-005, MOD-006          |
 
-## 4. Application Layering
+## Application Layering
 
-The application is a monolith Laravel + Inertia SPA. Business logic is placed as follows:
+| Layer                         | Location                                                                                                                                                        | Responsibility                                                                             |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| Routes                        | `routes/web.php` (grouped per module)                                                                                                                           | Map URIs to controllers; attach `auth` + role middleware                                   |
+| Middleware                    | `app/Http/Middleware/`                                                                                                                                          | Session auth, role gate (`EnsureUserHasRole`), Inertia shared props                        |
+| Controllers                   | `app/Http/Controllers/` per module                                                                                                                              | Thin: authorize, validate, call action, render/redirect                                    |
+| Form Requests                 | `app/Http/Requests/`                                                                                                                                            | One class per write operation with explicit `rules()`, `authorize()` delegates to policies |
+| Actions / Services            | `app/Actions/` (single operations) and `app/Services/` (engines: roster conflict detection, attendance calculation, leave balance, employee code, Excel import) | All business logic; database transactions live here                                        |
+| Models + Policies             | `app/Models/`, `app/Policies/`                                                                                                                                  | Eloquent models, scopes, relationships; one policy per model                               |
+| Events / Jobs / Notifications | `app/Events/`, `app/Jobs/`, `app/Notifications/`                                                                                                                | Workflow side effects, queued mail, reminder commands                                      |
+| Frontend                      | `resources/js/pages/`, `resources/js/layouts/`, `resources/js/lib/`                                                                                             | React pages per module, shared layouts, UI primitives                                      |
 
-| Layer         | Location                     | Responsibility                                                                                                                                |
-| ------------- | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| Routes        | `routes/web.php`             | Inertia route definitions, `auth` middleware, policy abilities                                                                                |
-| Controllers   | `app/Http/Controllers/Leave` | Thin: resolve input, call actions, return Inertia responses                                                                                   |
-| Form Requests | `app/Http/Requests/Leave`    | Static validation of request payloads                                                                                                         |
-| Actions       | `app/Actions/Leave`          | Each business operation exactly once: `SubmitLeaveRequest`, `DecideLeaveRequest`, `AdjustLeaveBalance`, `StoreLeaveType`, `UpdateLeavePolicy` |
-| Models        | `app/Models/Leave`           | Eloquent models with PHP enum casts for statuses and levels                                                                                   |
-| Policies      | `app/Policies`               | `LeaveRequestPolicy`, `LeaveTypePolicy`, `LeaveBalancePolicy`, `LeaveReportPolicy`, `LeaveAuditPolicy`                                        |
-| Notifications | `app/Notifications/Leave`    | `PendingLeaveRequest`, `LeaveRequestDecided`                                                                                                  |
-| Events        | `app/Events`                 | `LeaveApproved`, `LeaveRejected` — consumed later by MOD-002/MOD-003 (REQ-009)                                                                |
+Business logic is never duplicated: roster overlap checks, attendance calculation (working hours, late, early, overtime), leave balance updates and employee code generation each exist in exactly one service.
 
-Design decisions behind this structure: ADR-001 (Inertia/Wayfinder), ADR-002 (actions, thin controllers), ADR-010 (step-based approval chain).
+## Authentication and Authorization Design
 
-## 5. Authentication and Authorization
+- **Authentication:** Laravel session-based auth on the `users` table (`web` guard). Login, registration (admin-created only, see ADR-013), logout and password reset use the starter auth pages in `resources/js/pages/auth/`.
+- **Roles:** a PHP enum `App\Role` (`SuperAdmin`, `Hr`, `Manager`, `Employee`) stored as a `role` column on `users` (ADR-001). `App\Models\Employee` extends the HR profile and links to `users`.
+- **Authorization:** Laravel Policies per model (Employee, Department, Designation, Shift, Holiday, WeeklyOff, Roster, ShiftSwap, RosterImport, Attendance, Overtime, AttendanceCorrection, Leave, LeaveType, LeaveBalance, Report) plus the `EnsureUserHasRole` middleware for coarse route protection. `Gate::before` grants everything to `SuperAdmin`.
+- **Data scoping:** Managers are scoped to their team via `Employee::where('reporting_manager_id', auth user employee id)`; employees see only their own records. Policies enforce this; queries use scopes to prevent IDOR.
 
-- **Authentication:** Laravel session guard (`web`) with the existing `User` model. No token or SPA auth.
-- **Roles:** `employee`, `manager`, `hr`, `super_admin` (ASM-001). Role storage and assignment are owned by MOD-008; the current `app/Role.php` enum and `add_role_to_users_table` migration are empty stubs and will be completed when MOD-008 is designed.
-- **Authorization:** Laravel Policies on every leave action (REQ-015). Permissions per `docs/requirements.md` §5.
-- **Data scoping:**
+### Role–Permission Matrix
 
-| Role            | Scoping rule                                                                                             |
-| --------------- | -------------------------------------------------------------------------------------------------------- |
-| Employee        | Own requests and balances only                                                                           |
-| Manager         | Own data plus requests of their direct reports (team resolution pending MOD-001 reporting-manager field) |
-| HR, Super Admin | All leave data, types, policies, balances, reports, audit                                                |
+| Permission                                                | Super Admin | HR  | Manager | Employee |
+| --------------------------------------------------------- | ----------- | --- | ------- | -------- |
+| Manage users, roles, organization settings                | Y           | –   | –       | –        |
+| Manage departments, designations, employees               | Y           | Y   | –       | –        |
+| Manage shifts, holidays, weekly offs                      | Y           | Y   | –       | –        |
+| Create / publish / modify rosters (manual + Excel)        | Y           | Y   | –       | –        |
+| View all rosters                                          | Y           | Y   | –       | –        |
+| View own roster                                           | Y           | Y   | Y       | Y        |
+| View team roster                                          | Y           | Y   | Y       | –        |
+| Request shift swap                                        | Y           | Y   | Y       | Y        |
+| Approve shift swap                                        | Y           | Y   | Y       | –        |
+| Self check-in / check-out                                 | –           | –   | Y       | Y        |
+| Manual attendance for any employee                        | Y           | Y   | –       | –        |
+| View team attendance                                      | Y           | Y   | Y       | –        |
+| Submit attendance correction                              | –           | Y   | Y       | Y        |
+| Review correction (manager step)                          | Y           | Y   | Y       | –        |
+| Approve correction (HR step) / HR override                | Y           | Y   | –       | –        |
+| Apply for leave                                           | –           | –   | Y       | Y        |
+| Approve leave (reporting manager step)                    | Y           | Y   | Y       | –        |
+| Approve leave (HR step, when required)                    | Y           | Y   | –       | –        |
+| Cancel own pending/approved leave                         | –           | –   | Y       | Y        |
+| Configure leave types, quotas, accrual, approval policies | Y           | Y   | –       | –        |
+| Manage leave balances                                     | Y           | Y   | –       | –        |
+| Request overtime                                          | –           | –   | Y       | Y        |
+| Approve overtime (manager)                                | Y           | Y   | Y       | –        |
+| Verify overtime (HR)                                      | Y           | Y   | –       | –        |
+| Reports: organization-wide                                | Y           | Y   | –       | –        |
+| Reports: own team                                         | Y           | Y   | Y       | –        |
+| Reports: own records                                      | Y           | Y   | Y       | Y        |
+| Configure notification rules                              | Y           | Y   | –       | –        |
+| Manage personal notification preferences                  | Y           | Y   | Y       | Y        |
+| View audit logs / archived data                           | Y           | Y   | –       | –        |
 
-- **Level enforcement:** first-level decisions are restricted to the requester's reporting manager (pending ASM-002); final level to HR/Super Admin. A decision is rejected if the actor does not hold the level that is next in the chain.
+## Integrations, Background Processing and Scheduling
 
-## 6. Integrations, Background Processing, Scheduling
+- **Mail:** Laravel mailer (`config/mail.php`) sends leave/overtime/correction notifications; queued.
+- **Queue:** `database` driver locally, `redis` in production (ADR-011). Jobs: notification dispatch, Excel import processing, archive retention job.
+- **Storage:** local disk for Excel uploads and correction attachments; private disk, validated extensions and MIME types, randomized names.
+- **Scheduler** (`routes/console.php`):
+    - Daily: missing check-out reminder (REQ-045), pending approval reminders.
+    - Monthly: EL accrual (REQ-053).
+    - Yearly: CL/SL allocation and leave cycle rollover (REQ-053, REQ-054).
+    - Weekly: retention archive job (REQ-078, REQ-079).
+- **Excel:** proposed package `maatwebsite/excel` (ADR-008) — new dependency, requires user approval before installation.
 
-| Concern                       | Design                                                                             | Status                                        |
-| ----------------------------- | ---------------------------------------------------------------------------------- | --------------------------------------------- |
-| Notifications (REQ-012)       | Laravel Notifications; in-app and/or mail channels                                 | Channels pending Q12                          |
-| Queue                         | Email notifications dispatched through the framework queue                         | Queue driver from env                         |
-| Attendance & Roster (REQ-009) | `LeaveApproved`/`LeaveRejected` events; listeners implemented with MOD-002/MOD-003 | Interface defined, consumers not yet designed |
-| Scheduler                     | Accrual computation jobs                                                           | Conditional on Q2 (accrual model)             |
-| Scheduler                     | Approval reminders / escalation                                                    | Pending Q6                                    |
-| Third-party services          | None identified                                                                    | —                                             |
+## Cross-Cutting Concerns
 
-## 7. Cross-Cutting Concerns
+- **Security:** authorize every state-changing action in policies; validate all input in Form Requests; mass-assignable fields via guarded/`#[Fillable]` attributes only; escape output through React; CSRF and session protection default; file uploads size/mime validated; audit log written on every sensitive mutation (REQ-080).
+- **Performance:** indexes on all foreign keys and filter/sort columns (see `docs/database-schema.md`); eager load roster/leave/attendance relations; paginate list pages; aggregate reports with single queries; overlap detection bounded by `(employee_id, date)` lookups; cache organization settings and shift/holiday lookups.
+- **Scalability:** target 50–200 employees, so a single MySQL instance suffices; queue isolated for import jobs; rosters and attendance partitioned logically by date columns for future archive.
+- **Logging and auditing:** `activity_logs` table with original/updated values, actor, action, timestamp and reason (REQ-080); login activity logged (1-year retention); no silent overwrite anywhere.
+- **Error handling:** `422` validation errors rendered as Inertia errors; `403` policy failures; `404` for missing records; unexpected exceptions logged, generic error page rendered; queue failures retried with `failed_jobs` tracking.
+- **Time zones (REQ-069–071):** all timestamps stored UTC; organization default timezone `Asia/Kolkata` with per-employee override; conversions applied at display and calculation boundaries using Carbon; historical records never rewritten on timezone change.
 
-| Concern         | Approach                                                                                            |
-| --------------- | --------------------------------------------------------------------------------------------------- |
-| Security        | Server-side policies on every action (REQ-015), mass-assignment guards, no user input in raw SQL    |
-| IDOR prevention | All queries scoped by policy; employees can never read foreign requests                             |
-| Performance     | Indexes on filter/sort columns (see `docs/database-schema.md`), eager loading, pagination (REQ-014) |
-| Concurrency     | Balance deduction and status change in one DB transaction with row locking (REQ-017)                |
-| Auditability    | Immutable `activity_logs` rows (REQ-013, REQ-016)                                                   |
-| Error handling  | Form Request 422 responses; Inertia error pages for HTTP exceptions                                 |
-| Time zones      | `app.timezone` set to the company time zone; leave dates stored as `date` (REQ-018)                 |
+## Risks
 
-## 8. Risks
-
-| Risk                                                     | Likelihood | Impact | Mitigation                                                                                |
-| -------------------------------------------------------- | ---------- | ------ | ----------------------------------------------------------------------------------------- |
-| Q1–Q10 policy questions unanswered                       | High       | High   | Policy table and status fields designed configurable; pending fields marked in the schema |
-| Roles and team scoping not implemented (MOD-008/MOD-001) | High       | Medium | Provisional design on `users`; migration path recorded                                    |
-| Attendance/Roster integration undefined                  | Medium     | Medium | Event contract defined now; listeners deferred                                            |
-| Half-day semantics across flexible/overnight shifts      | Medium     | Medium | `half_split` field pending Q8                                                             |
-| Double balance deduction under concurrent decisions      | Low        | High   | Transaction + unique step constraint (REQ-017)                                            |
+| Risk                                                           | Likelihood | Impact | Mitigation                                                                                                     |
+| -------------------------------------------------------------- | ---------- | ------ | -------------------------------------------------------------------------------------------------------------- |
+| Overnight and split shifts produce wrong daily totals          | Medium     | High   | Single `AttendanceCalculationService` with unit tests for midnight-crossing, split sessions and timezone edges |
+| Excel import corrupts existing rosters                         | Low        | High   | Preview → Validate → Confirm flow; transactional import; no silent overwrite; upload history (REQ-083–085)     |
+| Approval workflow state leaks (double approval, skipped steps) | Medium     | Medium | `Approval` records per step; state machine in services; policies check step order                              |
+| Leave balance drift from concurrent requests                   | Medium     | High   | Balance updates in DB transactions with row locks; balances recomputed on approval only                        |
+| Historical attendance altered by policy changes                | Low        | High   | Calculated values persisted at calculation time; policy edits never rewrite history (REQ-076)                  |
+| Role/permission misconfiguration exposes team data             | Medium     | High   | Policy-based scoping + tests per role; `Gate::before` only for Super Admin                                     |
 
 ## Change Log
 
-| Date       | Change                                            | Reason                                           |
-| ---------- | ------------------------------------------------- | ------------------------------------------------ |
-| 2026-11-29 | Created draft covering Leave Management (MOD-004) | Project Manager flagged this document as missing |
+| Date       | Change                                                                                             | Reason                                          |
+| ---------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| 2026-11-30 | Drafted architecture from approved requirements (REQ-001–REQ-087) and current codebase inspection. | Architecture stage after requirements approval. |
